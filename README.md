@@ -1,3 +1,4 @@
+[![Review Assignment Due Date](https://classroom.github.com/assets/deadline-readme-button-22041afd0340ce965d47ae6ef1cefeee28c7c493a6346c4f15d667ab976d596c.svg)](https://classroom.github.com/a/LV7U_yMB)
 # ДЗ №6: Индексы (Hash-Index и B+-Tree)
 
 Вам будет необходимо реализовать два типа индексов в вашей СУБД: **Hash-Index** для быстрого поиска по равенству и **B+-Tree Index** для поддержки range-запросов. Затем интегрировать их в систему через Executor'ы.
