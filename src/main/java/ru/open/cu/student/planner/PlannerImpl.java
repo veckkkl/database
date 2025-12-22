@@ -5,7 +5,6 @@ import ru.open.cu.student.ast.QueryTree;
 import ru.open.cu.student.catalog.manager.CatalogManager;
 import ru.open.cu.student.catalog.model.ColumnDefinition;
 import ru.open.cu.student.catalog.model.TableDefinition;
-import ru.open.cu.student.catalog.model.TypeDefinition;
 import ru.open.cu.student.ast.Expr;
 import ru.open.cu.student.ast.TargetEntry;
 import ru.open.cu.student.planner.node.CreateTableNode;
@@ -34,7 +33,7 @@ public class PlannerImpl implements Planner {
         return switch (queryTree.commandType) {
             case CREATE -> planCreate(queryTree);
             case INSERT -> planInsert(queryTree);
-            case SELECT -> throw new UnsupportedOperationException();
+            case SELECT -> planSelect(queryTree);
         };
     }
 
@@ -45,13 +44,7 @@ public class PlannerImpl implements Planner {
         List<ColumnDefinition> columns = new ArrayList<>();
         int position = 0;
         for (TargetEntry te : q.targetList) {
-            TypeDefinition type = catalogManager.getTypeByName(te.resultType);
-
-            columns.add(new ColumnDefinition(
-                    type.getOid(),
-                    te.alias,
-                    position++
-            ));
+            columns.add(new ColumnDefinition(0, te.alias, position++));
         }
 
         TableDefinition tableDef = new TableDefinition(0, tableName, "USER", tableName, 0);
@@ -70,6 +63,24 @@ public class PlannerImpl implements Planner {
                 .toList();
 
         return new InsertNode(tableDef, values);
+    }
+
+    // ---------- SELECT ----------
+    private LogicalPlanNode planSelect(QueryTree q) {
+        if (q.rangeTable == null || q.rangeTable.isEmpty()) throw new IllegalArgumentException("No FROM table");
+        String tableName = q.rangeTable.get(0).tableName;
+        if (tableName == null) throw new IllegalArgumentException("Null table in FROM");
+        TableDefinition table = catalogManager.getTable(tableName);
+        LogicalPlanNode scan = new ru.open.cu.student.planner.node.ScanNode(table);
+        scan.setOutputColumns(table.getColumns().stream().map(col -> col.getName()).toList());
+        LogicalPlanNode plan = scan;
+        if (q.whereClause != null) {
+            plan = new ru.open.cu.student.planner.node.FilterNode(plan, q.whereClause);
+            plan.setOutputColumns(scan.getOutputColumns());
+        }
+        plan = new ru.open.cu.student.planner.node.ProjectNode(plan, q.targetList);
+        plan.setOutputColumns(q.targetList.stream().map(te -> te.alias != null ? te.alias : te.expr.toString()).toList());
+        return plan;
     }
 
 

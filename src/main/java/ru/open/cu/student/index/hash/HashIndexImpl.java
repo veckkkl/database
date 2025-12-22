@@ -1,11 +1,12 @@
 package ru.open.cu.student.index.hash;
 
-import ru.open.cu.student.catalog.operation.OperationManager;
 import ru.open.cu.student.index.IndexType;
 import ru.open.cu.student.index.TID;
-import ru.open.cu.student.memory.manager.PageFileManager;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * Реализация хеш-индекса с поддержкой линейного хеширования.
@@ -28,8 +29,12 @@ import java.util.*;
 public class HashIndexImpl implements HashIndex {
     private final String indexName;
     private final String columnName;
-    private final PageFileManager pageManager;
-    private final OperationManager operationManager;
+
+    /**
+     * Максимальное количество записей на одной странице (эмуляция ограничения
+     * по размеру страницы для in‑memory реализации).
+     */
+    private static final int MAX_RECORDS_PER_PAGE = 128;
 
     // ===== МЕТАДАННЫЕ ИНДЕКСА (кешируются в памяти) =====
 
@@ -47,19 +52,29 @@ public class HashIndexImpl implements HashIndex {
     }
 
     private MetaPage metaPage;
+
+    /**
+     * Кеш всех страниц (первичных и overflow) по pageId.
+     * В реальной дисковой реализации содержимое страниц будет храниться
+     * на диске, а здесь мы моделируем их в памяти.
+     */
     private final Map<Integer, BucketPage> bucketCache = new HashMap<>();
+
+    /**
+     * Счётчик для выдачи новых pageId под overflow‑страницы.
+     * Считаем, что:
+     *   pageId = bucketId + 1 для первичных страниц;
+     *   0 — условная "метастраница".
+     */
+    private int nextPageId;
 
     /**
      * Конструктор хеш-индекса.
      * Инициализирует индекс с 16 первичными бакетами.
      */
-    public HashIndexImpl(String indexName, String columnName,
-                         PageFileManager pageManager,
-                         OperationManager operationManager) {
+    public HashIndexImpl(String indexName, String columnName) {
         this.indexName = indexName;
         this.columnName = columnName;
-        this.pageManager = pageManager;
-        this.operationManager = operationManager;
 
         this.metaPage = new MetaPage(
                 16,     // numBuckets
@@ -70,48 +85,91 @@ public class HashIndexImpl implements HashIndex {
                 0L      // recordCount
         );
 
-        // TODO: инициализировать первичные страницы бакетов на диске
-        // TODO: сохранить метастраницу
+        // Инициализируем первичные страницы бакетов (bucketId [0..15] -> pageId [1..16])
+        this.nextPageId = 1 + this.metaPage.numBuckets;
+        for (int bucket = 0; bucket < metaPage.numBuckets; bucket++) {
+            int pageId = primaryPageId(bucket);
+            bucketCache.put(pageId, new BucketPage(pageId));
+        }
     }
 
     @Override
     public void insert(Comparable<?> key, TID tid) {
-        // TODO: реализовать вставку
+        if (key == null || tid == null) {
+            throw new IllegalArgumentException("key and tid must be non-null");
+        }
+
         // 1. Вычислить hash(key)
+        int hash = hashFunction(key);
         // 2. Определить бакет по маскам
-        // 3. Открыть first page бакета
-        // 4. Если есть место → вставить отсортированно
-        // 5. Иначе → создать/использовать overflow-страницу
-        // 6. Если recordCount превышен порог → запланировать split
+        int bucket = computeBucket(hash);
+
+        // 3. Вставка в цепочку страниц выбранного бакета.
+        boolean overflowHappened = insertIntoBucket(bucket, new BucketRecord(key, hash, tid), true);
+
+        // 4. Обновить счётчики
+        metaPage = new MetaPage(
+                metaPage.numBuckets,
+                metaPage.maxBucket,
+                metaPage.lowmask,
+                metaPage.highmask,
+                metaPage.splitPointer,
+                metaPage.recordCount + 1
+        );
+        // 5. При первом создании overflow‑страницы инициируем split.
+        if (overflowHappened) {
+            performSplit();
+        }
     }
 
     @Override
     public List<TID> search(Comparable<?> key) {
-        List<TID> results = new ArrayList<>();
+        if (key == null) {
+            return List.of();
+        }
 
-        // TODO: реализовать поиск
-        // 1. Вычислить hash(key)
-        // 2. Определить бакет
-        // 3. Открыть primary page
-        // 4. Binary search по hash_code в primary page
-        // 5. Если найдено → добавить в results
-        // 6. Проверить overflow-страницы (если есть)
-        // 7. Вернуть results
+        int hash = hashFunction(key);
+        int bucket = computeBucket(hash);
 
-        return results;
+        List<TID> result = new ArrayList<>();
+
+        int pageId = primaryPageId(bucket);
+        while (pageId != -1) {
+            BucketPage page = readBucketPage(pageId);
+            if (page == null) {
+                break;
+            }
+            for (BucketRecord record : page.records) {
+                @SuppressWarnings("unchecked")
+                Comparable<Object> recKey = (Comparable<Object>) record.key;
+                @SuppressWarnings("unchecked")
+                Comparable<Object> searchKey = (Comparable<Object>) key;
+                if (record.hash == hash && recKey.compareTo(searchKey) == 0) {
+                    result.add(record.tid);
+                }
+            }
+            pageId = page.nextOverflowPageId;
+        }
+        return result;
     }
 
     @Override
     public List<TID> scanAll() {
         List<TID> allResults = new ArrayList<>();
 
-        // TODO: реализовать сканирование всего индекса
-        // 1. Пройти по всем бакетам (0 to maxBucket)
-        // 2. Для каждого бакета: прочитать primary page
-        // 3. Добавить все TID'ы в results
-        // 4. Если есть overflow-цепочка → обойти её
-        // 5. Вернуть все TID'ы
-
+        for (int bucket = 0; bucket <= metaPage.maxBucket; bucket++) {
+            int pageId = primaryPageId(bucket);
+            while (pageId != -1) {
+                BucketPage page = readBucketPage(pageId);
+                if (page == null) {
+                    break;
+                }
+                for (BucketRecord record : page.records) {
+                    allResults.add(record.tid);
+                }
+                pageId = page.nextOverflowPageId;
+            }
+        }
         return allResults;
     }
 
@@ -152,12 +210,9 @@ public class HashIndexImpl implements HashIndex {
      * Конвертирует ключ в 32-битное целое число.
      */
     private int hashFunction(Comparable<?> key) {
-        // TODO: реализовать для разных типов данных
-        // Для Integer: просто приведение типа
-        // Для String: использовать String.hashCode() или свою функцию
-        // Для других типов: использовать hashCode()
-
-        return key.hashCode();
+        // Для большинства типов достаточно опираться на встроенный hashCode().
+        // Дополнительно нормализуем знак, чтобы не получать отрицательные бакеты.
+        return key.hashCode() & 0x7FFFFFFF;
     }
 
     /**
@@ -170,8 +225,14 @@ public class HashIndexImpl implements HashIndex {
      * bucket = hash & lowmask
      */
     private int computeBucket(int hash) {
-        // TODO: реализовать
-        return -1;
+        // Классическая формула линейного хеширования:
+        // bucket = hash & highmask
+        // if (bucket > maxBucket) bucket = hash & lowmask
+        int bucket = hash & metaPage.highmask;
+        if (bucket > metaPage.maxBucket) {
+            bucket = hash & metaPage.lowmask;
+        }
+        return bucket;
     }
 
     /**
@@ -179,57 +240,163 @@ public class HashIndexImpl implements HashIndex {
      * Вызывается, когда индекс переполнен.
      */
     private void performSplit() {
-        // TODO: реализовать раскол
-        // 1. Выбрать бакет для раскола (splitPointer)
-        // 2. Прочитать все записи из этого бакета (primary + overflow)
-        // 3. Создать новый бакет (maxBucket + 1)
-        // 4. Распределить записи между старым и новым бакетом
-        //    основываясь на битах хеша
-        // 5. Обновить метастраницу (maxBucket++, splitPointer++, маски)
+        // 1. Бакет, подлежащий расколу.
+        int bucketToSplit = metaPage.splitPointer;
+
+        // 2. Собираем все записи из цепочки страниц этого бакета и очищаем её.
+        int pageId = primaryPageId(bucketToSplit);
+        List<BucketRecord> toRehash = new ArrayList<>();
+        while (pageId != -1) {
+            BucketPage page = readBucketPage(pageId);
+            if (page == null) {
+                break;
+            }
+            toRehash.addAll(page.records);
+            int next = page.nextOverflowPageId;
+            bucketCache.remove(pageId);
+            pageId = next;
+        }
+
+        // 3. Обновляем метаданные линейного хеширования.
+        int newNumBuckets = metaPage.numBuckets + 1;
+        int newMaxBucket = metaPage.maxBucket + 1;
+
+        int newLowmask = metaPage.lowmask;
+        int newHighmask = metaPage.highmask;
+        int newSplitPointer = metaPage.splitPointer + 1;
+
+        // Первый split после степени двойки: увеличиваем highmask.
+        if (metaPage.highmask == metaPage.lowmask) {
+            newHighmask = (metaPage.lowmask << 1) | 1;
+        }
+
+        // Когда splitPointer прошёл все "старые" бакеты (0..lowmask),
+        // завершаем цикл расширения: все бакеты уже "перешли" под highmask.
+        if (newSplitPointer > metaPage.lowmask) {
+            newSplitPointer = 0;
+            newLowmask = newHighmask;
+        }
+
+        metaPage = new MetaPage(
+                newNumBuckets,
+                newMaxBucket,
+                newLowmask,
+                newHighmask,
+                newSplitPointer,
+                metaPage.recordCount
+        );
+
+        // 4. Создаём чистые первичные страницы для старого и нового бакетов.
+        int primaryOldId = primaryPageId(bucketToSplit);
+        bucketCache.put(primaryOldId, new BucketPage(primaryOldId));
+
+        int primaryNewId = primaryPageId(newMaxBucket);
+        bucketCache.put(primaryNewId, new BucketPage(primaryNewId));
+
+        // 5. Распределяем записи между бакетами согласно новой функции computeBucket().
+        for (BucketRecord record : toRehash) {
+            int b = computeBucket(record.hash);
+            insertIntoBucket(b, record, false);
+        }
     }
 
     /**
      * Структура первичной страницы или overflow-страницы бакета.
      */
     private static class BucketPage {
+        final int pageId;
         int nextOverflowPageId = -1;  // ID следующей overflow-страницы (-1 если нет)
-        int freeSpace;                 // Свободное место на странице (байт)
-        List<BucketRecord> records = new ArrayList<>();  // Упорядочены по hash_code
+        final List<BucketRecord> records = new ArrayList<>();  // Упорядочены по hash_code
+
+        BucketPage(int pageId) {
+            this.pageId = pageId;
+        }
     }
 
     /**
      * Запись в bucket: (hash, TID).
      */
     private record BucketRecord(
-            int hash,   // 32-битный хеш ключа
-            TID tid     // Адрес строки в таблице
+            Comparable<?> key, // исходный ключ (для разрешения коллизий)
+            int hash,          // 32-битный хеш ключа
+            TID tid            // Адрес строки в таблице
     ) {
     }
 
     // ===== МЕТОДЫ ДЛЯ РАБОТЫ С ДИСКОМ =====
 
     private BucketPage readBucketPage(int bucketId) {
-        // TODO: загрузить первичную страницу бакета с диска
-        // Используйте bucketCache для кеширования
-        return null;
+        return bucketCache.get(bucketId);
     }
 
     private void writeBucketPage(int bucketId, BucketPage page) {
-        // TODO: сохранить страницу бакета на диск
+        bucketCache.put(bucketId, page);
     }
 
     private BucketPage readOverflowPage(int pageId) {
-        // TODO: загрузить overflow-страницу с диска
-        return null;
+        return bucketCache.get(pageId);
     }
 
     private void writeOverflowPage(int pageId, BucketPage page) {
-        // TODO: сохранить overflow-страницу на диск
+        bucketCache.put(pageId, page);
     }
 
     private int allocateNewPage() {
-        // TODO: выделить новую страницу в файле индекса
-        // Возвращает ID новой страницы
-        return -1;
+        int id = nextPageId;
+        nextPageId++;
+        return id;
+    }
+
+    /**
+     * Определить pageId первичной страницы для бакета.
+     */
+    private int primaryPageId(int bucketId) {
+        return bucketId + 1;
+    }
+
+    /**
+     * Вставить запись в цепочку страниц указанного бакета.
+     *
+     * @param bucketId          логический номер бакета
+     * @param record            вставляемая запись
+     * @param allowSplitTrigger если true — при создании первой overflow‑страницы
+     *                          возвращает true (для вызова performSplit)
+     * @return true, если была создана новая overflow‑страница
+     */
+    private boolean insertIntoBucket(int bucketId, BucketRecord record, boolean allowSplitTrigger) {
+        int pageId = primaryPageId(bucketId);
+        BucketPage page = readBucketPage(pageId);
+        if (page == null) {
+            page = new BucketPage(pageId);
+            writeBucketPage(pageId, page);
+        }
+
+        while (true) {
+            if (page.records.size() < MAX_RECORDS_PER_PAGE) {
+                page.records.add(record);
+                writeBucketPage(page.pageId, page);
+                return false;
+            }
+            if (page.nextOverflowPageId == -1) {
+                int newPageId = allocateNewPage();
+                BucketPage overflow = new BucketPage(newPageId);
+                page.nextOverflowPageId = newPageId;
+                writeBucketPage(page.pageId, page);
+                writeOverflowPage(newPageId, overflow);
+                overflow.records.add(record);
+                writeOverflowPage(newPageId, overflow);
+                return allowSplitTrigger;
+            } else {
+                BucketPage next = readOverflowPage(page.nextOverflowPageId);
+                if (next == null) {
+                    int newPageId = allocateNewPage();
+                    next = new BucketPage(newPageId);
+                    writeOverflowPage(newPageId, next);
+                    page.nextOverflowPageId = newPageId;
+                    writeBucketPage(page.pageId, page);
+                }
+                page = next;
+            }
+        }
     }
 }

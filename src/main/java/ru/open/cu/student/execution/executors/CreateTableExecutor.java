@@ -5,8 +5,8 @@ import ru.open.cu.student.catalog.manager.CatalogManager;
 import ru.open.cu.student.catalog.model.TableDefinition;
 
 /**
- * Исполнитель CREATE TABLE.
- * Просто вызывает CatalogManager.createTable() с готовой таблицей.
+ * исполнитель create table
+ * просто вызывает CatalogManager.createTable() с готовой таблицей
  */
 public class CreateTableExecutor implements Executor {
 

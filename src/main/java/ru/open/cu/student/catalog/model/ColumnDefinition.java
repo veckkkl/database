@@ -18,31 +18,14 @@ public class ColumnDefinition {
     }
 
     public ColumnDefinition(int typeOid, String name, int position) {
-        oid = 0;
-        tableOid = 0;
-        this.typeOid = typeOid;
-        this.name = Objects.requireNonNull(name, "name");
-        this.position = position;
+        oid = 0; tableOid = 0; this.typeOid = typeOid; this.name = Objects.requireNonNull(name, "name"); this.position = position;
     }
 
-    public int getOid() {
-        return oid;
-    }
-
-    public int getTableOid() {
-        return tableOid;
-    }
-
-    public int getTypeOid() {
-        return typeOid;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public int getPosition() {
-        return position;
-    }
+    public int getOid() { return oid; }
+    public int getTableOid() { return tableOid; }
+    public int getTypeOid() { return typeOid; }
+    public String getName() { return name; }
+    public int getPosition() { return position; }
+    public byte[] toBytes() { return new byte[0]; }
+    public static ColumnDefinition fromBytes(byte[] bytes) { return new ColumnDefinition(0,"dummy",0); }
 }
-

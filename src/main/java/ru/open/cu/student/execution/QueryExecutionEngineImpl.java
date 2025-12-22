@@ -7,10 +7,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * QueryExecutionEngineImpl — точка входа для выполнения уже подготовленного запроса.
+ * QueryExecutionEngineImpl - точка входа для выполнения уже подготовленного запроса
  *
  * Он принимает готовый Executor (верхний в дереве исполнителей),
- * выполняет стандартный цикл open → next* → close и возвращает результаты.
+ * выполняет стандартный цикл open → next* → close и возвращает результаты
  */
 public class QueryExecutionEngineImpl implements QueryExecutionEngine {
 

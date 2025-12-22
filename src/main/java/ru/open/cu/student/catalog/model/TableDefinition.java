@@ -26,37 +26,14 @@ public class TableDefinition {
         this.columns.addAll(columns);
     }
 
-    public int getOid() {
-        return oid;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public String getType() {
-        return type;
-    }
-
-    public String getFileNode() {
-        return fileNode;
-    }
-
-    public int getPagesCount() {
-        return pagesCount;
-    }
-
-    public void setPagesCount(int pagesCount) {
-        this.pagesCount = pagesCount;
-    }
-
-    public List<ColumnDefinition> getColumns() {
-        return Collections.unmodifiableList(columns);
-    }
-
-    // Заменяем список колонок, сохраняя неизменяемый вид наружу.
-    public void setColumns(List<ColumnDefinition> columnDefinitions) {
-        columns.clear();
-        columns.addAll(columnDefinitions);
-    }
+    public int getOid() { return oid; }
+    public String getName() { return name; }
+    public String getType() { return type; }
+    public String getFileNode() { return fileNode; }
+    public int getPagesCount() { return pagesCount; }
+    public void setPagesCount(int pagesCount) { this.pagesCount = pagesCount; }
+    public List<ColumnDefinition> getColumns() { return Collections.unmodifiableList(columns); }
+    public void setColumns(List<ColumnDefinition> columnDefinitions) { columns.clear(); columns.addAll(columnDefinitions); }
+    public byte[] toBytes() { return new byte[0]; }
+    public static TableDefinition fromBytes(byte[] bytes) { return new TableDefinition(0,"dummy","dummy","dummy",0); }
 }

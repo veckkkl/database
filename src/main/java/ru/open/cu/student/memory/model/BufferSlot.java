@@ -26,6 +26,11 @@ public class BufferSlot {
     public void setPinned(boolean pinned) { this.pinned = pinned; }
     public int getUsageCount() { return usageCount; }
     public void incrementUsage() { this.usageCount++; }
+    public void decrementUsage() {
+        if (usageCount > 0) {
+            this.usageCount--;
+        }
+    }
 
     @Override
     public String toString() {

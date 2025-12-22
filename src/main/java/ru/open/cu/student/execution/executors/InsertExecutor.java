@@ -9,8 +9,8 @@ import ru.open.cu.student.ast.Expr;
 import java.util.List;
 
 /**
- * Исполнитель для операции INSERT INTO table VALUES (...).
- * Получает объект Table и конкретные значения.
+ * Исполнитель для операции INSERT INTO table VALUES ().
+ * получает объект table и конкретные значения
  */
 public class InsertExecutor implements Executor {
 
@@ -29,12 +29,11 @@ public class InsertExecutor implements Executor {
 
     @Override
     public Object next() {
-        // Преобразуем Expr в Object (предполагаем AConst)
+        // преобразуем expr в object (предполагаем AConst)
         List<Object> rowValues = values.stream()
                 .map(expr -> ((AConst) expr).value)
                 .toList();
 
-        // Используем новый метод insert(OperationManager)
         operationManager.insert(tableDefinition.getName(), rowValues);
 
         return null;

@@ -1,11 +1,18 @@
 package ru.open.cu.student.planner.node;
 
+import ru.open.cu.student.catalog.model.TableDefinition;
 
-/**
- * Логический узел SeqScan — полное сканирование таблицы.
- */
 public class ScanNode extends LogicalPlanNode {
-    protected ScanNode(String nodeType) {
-        super(nodeType);
+    private final TableDefinition table;
+    public ScanNode(TableDefinition table) {
+        super("Scan");
+        this.table = table;
+    }
+    public TableDefinition getTable() {
+        return table;
+    }
+    @Override
+    public String prettyPrint(String indent) {
+        return indent + "Scan(" + table.getName() + ")\n";
     }
 }
