@@ -8,6 +8,9 @@ public class QueryTree {
     public List<TargetEntry> targetList;    // что выбираем
     public Expr whereClause;                // условие отбора
     public QueryType commandType;           // SELECT, INSERT, etc.
+    public String indexName;               // CREATE INDEX
+    public String indexColumn;             // CREATE INDEX column
+    public ru.open.cu.student.index.IndexType indexType; // CREATE INDEX type
 
 
     public QueryTree() {

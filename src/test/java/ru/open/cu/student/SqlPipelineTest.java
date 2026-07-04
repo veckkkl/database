@@ -28,8 +28,8 @@ public class SqlPipelineTest {
     void setup() {
         catalog = new SimpleCatalogManager();
         planner = new PlannerImpl(catalog);
-        optimizer = new OptimizerImpl();
-        executorFactory = new ExecutorFactoryImpl(catalog, null);
+        optimizer = new OptimizerImpl(catalog);
+        executorFactory = new ExecutorFactoryImpl(catalog, null, null);
         List<ColumnDefinition> cols = List.of(
                 new ColumnDefinition(1, 1, 1, "id", 0),
                 new ColumnDefinition(2, 1, 2, "name", 1),

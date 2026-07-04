@@ -22,6 +22,8 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
     private final Comparable<?> rangeFrom;
     private final Comparable<?> rangeTo;
     private final boolean hasRange;
+    private final boolean rangeInclusive;
+    private final String reason;
 
     // Необходимые объекты выполнения (для упрощённой интеграции без системного каталога индексов)
     private final HashIndex hashIndex;
@@ -41,6 +43,8 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
         this.rangeFrom = null;
         this.rangeTo = null;
         this.hasRange = false;
+        this.rangeInclusive = true;
+        this.reason = null;
 
         this.hashIndex = null;
         this.bTreeIndex = null;
@@ -61,6 +65,8 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
         this.rangeFrom = rangeFrom;
         this.rangeTo = rangeTo;
         this.hasRange = true;
+        this.rangeInclusive = true;
+        this.reason = null;
 
         this.hashIndex = null;
         this.bTreeIndex = null;
@@ -80,6 +86,8 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
         this.rangeFrom = null;
         this.rangeTo = null;
         this.hasRange = false;
+        this.rangeInclusive = true;
+        this.reason = null;
         this.hashIndex = index;
         this.bTreeIndex = null;
         this.table = table;
@@ -99,10 +107,56 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
         this.rangeFrom = from;
         this.rangeTo = to;
         this.hasRange = true;
+        this.rangeInclusive = true;
+        this.reason = null;
         this.hashIndex = null;
         this.bTreeIndex = index;
         this.table = table;
         this.buffer = buffer;
+    }
+
+    public PhysicalIndexScanNode(String indexName,
+                                 String tableName,
+                                 IndexType indexType,
+                                 Comparable<?> rangeFrom,
+                                 Comparable<?> rangeTo,
+                                 boolean rangeInclusive,
+                                 String reason) {
+        super("PhysicalIndexScan");
+        this.indexName = indexName;
+        this.tableName = tableName;
+        this.indexType = indexType;
+        this.value = null;
+        this.rangeFrom = rangeFrom;
+        this.rangeTo = rangeTo;
+        this.hasRange = true;
+        this.rangeInclusive = rangeInclusive;
+        this.reason = reason;
+        this.hashIndex = null;
+        this.bTreeIndex = null;
+        this.table = null;
+        this.buffer = null;
+    }
+
+    public PhysicalIndexScanNode(String indexName,
+                                 String tableName,
+                                 IndexType indexType,
+                                 Comparable<?> value,
+                                 String reason) {
+        super("PhysicalIndexScan");
+        this.indexName = indexName;
+        this.tableName = tableName;
+        this.indexType = indexType;
+        this.value = value;
+        this.rangeFrom = null;
+        this.rangeTo = null;
+        this.hasRange = false;
+        this.rangeInclusive = true;
+        this.reason = reason;
+        this.hashIndex = null;
+        this.bTreeIndex = null;
+        this.table = null;
+        this.buffer = null;
     }
 
     public String getIndexName() {
@@ -141,6 +195,14 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
         return bTreeIndex != null;
     }
 
+    public boolean isRangeInclusive() {
+        return rangeInclusive;
+    }
+
+    public String getReason() {
+        return reason;
+    }
+
     public HashIndex getHashIndex() {
         return hashIndex;
     }
@@ -156,7 +218,28 @@ public class PhysicalIndexScanNode extends PhysicalPlanNode {
     public java.util.List<java.util.List<Object>> getBuffer() {
         return buffer;
     }
-}
 
+    @Override
+    public String prettyPrint(String indent) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(indent)
+                .append("PhysicalIndexScan(")
+                .append("index=").append(indexName)
+                .append(", type=").append(indexType)
+                .append(", table=").append(tableName);
+        if (hasRange) {
+            sb.append(", from=").append(rangeFrom)
+                    .append(", to=").append(rangeTo)
+                    .append(", inclusive=").append(rangeInclusive);
+        } else {
+            sb.append(", value=").append(value);
+        }
+        if (reason != null) {
+            sb.append(", reason=").append(reason);
+        }
+        sb.append(")\n");
+        return sb.toString();
+    }
+}
 
 

@@ -9,6 +9,9 @@ public class AConst extends Expr {
 
     @Override
     public String toString() {
-        return "......";
+        if (value instanceof String) {
+            return "AConst('" + value + "')";
+        }
+        return "AConst(" + value + ")";
     }
 }

@@ -11,6 +11,9 @@ public class DefaultLexer implements Lexer {
         KEYWORDS.put("FROM", Token.Type.FROM);
         KEYWORDS.put("WHERE", Token.Type.WHERE);
         KEYWORDS.put("CREATE", Token.Type.CREATE);
+        KEYWORDS.put("TABLE", Token.Type.TABLE);
+        KEYWORDS.put("INDEX", Token.Type.INDEX);
+        KEYWORDS.put("USING", Token.Type.USING);
         KEYWORDS.put("UPDATE", Token.Type.UPDATE);
         KEYWORDS.put("INSERT", Token.Type.INSERT);
         KEYWORDS.put("INTO", Token.Type.INTO);

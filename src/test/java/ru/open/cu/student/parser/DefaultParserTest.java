@@ -190,6 +190,59 @@ public class DefaultParserTest {
     }
 
     @Test
+    void testCreateTable() {
+        String sql = "CREATE TABLE users (id INT, name TEXT);";
+        List<Token> tokens = lexer.tokenize(sql);
+        AstNode ast = parser.parse(tokens);
+
+        assertNotNull(ast);
+        assertTrue(ast instanceof CreateTableStmt);
+
+        CreateTableStmt stmt = (CreateTableStmt) ast;
+        assertEquals("users", stmt.getTableName());
+        assertEquals(2, stmt.getColumns().size());
+        assertEquals("id", stmt.getColumns().get(0).getName());
+        assertEquals("INT", stmt.getColumns().get(0).getTypeName());
+        assertEquals("name", stmt.getColumns().get(1).getName());
+        assertEquals("TEXT", stmt.getColumns().get(1).getTypeName());
+    }
+
+    @Test
+    void testCreateIndex() {
+        String sql = "CREATE INDEX idx_users_id ON users USING HASH (id);";
+        List<Token> tokens = lexer.tokenize(sql);
+        AstNode ast = parser.parse(tokens);
+
+        assertNotNull(ast);
+        assertTrue(ast instanceof CreateIndexStmt);
+
+        CreateIndexStmt stmt = (CreateIndexStmt) ast;
+        assertEquals("idx_users_id", stmt.getIndexName());
+        assertEquals("users", stmt.getTableName());
+        assertEquals("id", stmt.getColumnName());
+        assertEquals("HASH", stmt.getIndexType());
+    }
+
+    @Test
+    void testInsertInto() {
+        String sql = "INSERT INTO users (id, name) VALUES (1, 'Ann');";
+        List<Token> tokens = lexer.tokenize(sql);
+        AstNode ast = parser.parse(tokens);
+
+        assertNotNull(ast);
+        assertTrue(ast instanceof InsertStmt);
+
+        InsertStmt stmt = (InsertStmt) ast;
+        assertEquals("users", stmt.getTableName());
+        assertEquals(2, stmt.getColumns().size());
+        assertEquals("id", stmt.getColumns().get(0));
+        assertEquals("name", stmt.getColumns().get(1));
+        assertEquals(2, stmt.getValues().size());
+        assertTrue(stmt.getValues().get(0) instanceof AConst);
+        assertTrue(stmt.getValues().get(1) instanceof AConst);
+    }
+
+    @Test
     void testNumericLiterals() {
         String sql = "SELECT age FROM users WHERE age > 18.5;";
         List<Token> tokens = lexer.tokenize(sql);

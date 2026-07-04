@@ -56,6 +56,7 @@ public class HashIndexScanExecutor implements Executor {
         }
         List<TID> tids = index.search(searchKey);
         this.tidIterator = tids.iterator();
+        ru.open.cu.student.execution.ExecutionStats.addIndexScanTids(tids.size());
         this.isOpen = true;
     }
 
@@ -64,14 +65,18 @@ public class HashIndexScanExecutor implements Executor {
         if (!isOpen || tidIterator == null) {
             return null;
         }
-        if (!tidIterator.hasNext()) {
-            return null;
+        while (tidIterator.hasNext()) {
+            TID tid = tidIterator.next();
+            if (rowFetcher == null) {
+                return null;
+            }
+            Object row = rowFetcher.apply(tid);
+            if (row != null) {
+                ru.open.cu.student.execution.ExecutionStats.addIndexScanRows(1);
+                return row;
+            }
         }
-        TID tid = tidIterator.next();
-        if (rowFetcher == null) {
-            return null;
-        }
-        return rowFetcher.apply(tid);
+        return null;
     }
 
     @Override
@@ -80,4 +85,3 @@ public class HashIndexScanExecutor implements Executor {
         tidIterator = null;
     }
 }
-

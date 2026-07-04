@@ -37,3 +37,26 @@ testlogger {
     showFailedStandardStreams true
     logLevel 'lifecycle'
 }
+
+tasks.register('runServer', JavaExec) {
+    group = 'application'
+    description = 'Run SQL server'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ru.open.cu.student.server.SqlServer'
+}
+
+tasks.register('runClient', JavaExec) {
+    group = 'application'
+    description = 'Run SQL client'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ru.open.cu.student.cli.SqlClient'
+    standardInput = System.in
+}
+
+tasks.register('runSqlProcessor', JavaExec) {
+    group = 'application'
+    description = 'Run SQL processor (stdin -> pipeline)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'ru.open.cu.student.SqlProcessor'
+    standardInput = System.in
+}

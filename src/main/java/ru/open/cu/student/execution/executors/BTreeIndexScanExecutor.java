@@ -19,6 +19,7 @@ public class BTreeIndexScanExecutor implements Executor {
     private final Comparable<?> rangeFrom;
     private final Comparable<?> rangeTo;
     private final boolean isEquality;
+    private final boolean rangeInclusive;
     private final TableDefinition table;
     private final Function<TID, List<Object>> rowFetcher;
 
@@ -36,6 +37,7 @@ public class BTreeIndexScanExecutor implements Executor {
         this.rangeFrom = value;
         this.rangeTo = value;
         this.isEquality = true;
+        this.rangeInclusive = true;
         this.table = table;
         this.rowFetcher = tid -> {
             int rowIndex = tid.slotId();
@@ -53,6 +55,7 @@ public class BTreeIndexScanExecutor implements Executor {
         this.rangeFrom = value;
         this.rangeTo = value;
         this.isEquality = true;
+        this.rangeInclusive = true;
         this.table = null;
         this.rowFetcher = rowFetcher;
     }
@@ -70,6 +73,7 @@ public class BTreeIndexScanExecutor implements Executor {
         this.rangeFrom = from;
         this.rangeTo = to;
         this.isEquality = false;
+        this.rangeInclusive = true;
         this.table = table;
         this.rowFetcher = tid -> {
             int rowIndex = tid.slotId();
@@ -88,6 +92,21 @@ public class BTreeIndexScanExecutor implements Executor {
         this.rangeFrom = from;
         this.rangeTo = to;
         this.isEquality = false;
+        this.rangeInclusive = true;
+        this.table = null;
+        this.rowFetcher = rowFetcher;
+    }
+
+    public BTreeIndexScanExecutor(BPlusTreeIndex index,
+                                  Comparable<?> from,
+                                  Comparable<?> to,
+                                  boolean inclusive,
+                                  Function<TID, List<Object>> rowFetcher) {
+        this.index = index;
+        this.rangeFrom = from;
+        this.rangeTo = to;
+        this.isEquality = false;
+        this.rangeInclusive = inclusive;
         this.table = null;
         this.rowFetcher = rowFetcher;
     }
@@ -101,9 +120,10 @@ public class BTreeIndexScanExecutor implements Executor {
         if (isEquality) {
             tids = index.search(rangeFrom);
         } else {
-            tids = index.rangeSearch(rangeFrom, rangeTo, true);
+            tids = index.rangeSearch(rangeFrom, rangeTo, rangeInclusive);
         }
         this.tidIterator = tids.iterator();
+        ru.open.cu.student.execution.ExecutionStats.addIndexScanTids(tids.size());
         this.isOpen = true;
     }
 
@@ -112,14 +132,18 @@ public class BTreeIndexScanExecutor implements Executor {
         if (!isOpen || tidIterator == null) {
             return null;
         }
-        if (!tidIterator.hasNext()) {
-            return null;
+        while (tidIterator.hasNext()) {
+            TID tid = tidIterator.next();
+            if (rowFetcher == null) {
+                return null;
+            }
+            Object row = rowFetcher.apply(tid);
+            if (row != null) {
+                ru.open.cu.student.execution.ExecutionStats.addIndexScanRows(1);
+                return row;
+            }
         }
-        TID tid = tidIterator.next();
-        if (rowFetcher == null) {
-            return null;
-        }
-        return rowFetcher.apply(tid);
+        return null;
     }
 
     @Override
@@ -128,4 +152,3 @@ public class BTreeIndexScanExecutor implements Executor {
         tidIterator = null;
     }
 }
-

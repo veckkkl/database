@@ -15,6 +15,9 @@ public class ColumnRef extends Expr {
 
     @Override
     public String toString() {
-        return "......";
+        if (table != null) {
+            return "ColumnRef(" + table + "." + column + ")";
+        }
+        return "ColumnRef(" + column + ")";
     }
 }

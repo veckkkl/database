@@ -6,7 +6,7 @@ public class Token {
 
     public enum Type {
 
-        SELECT, FROM, WHERE, CREATE, UPDATE, INSERT, INTO, VALUES, DELETE, SET, AND, OR, NOT, AS, JOIN, ON,
+        SELECT, FROM, WHERE, CREATE, TABLE, INDEX, USING, UPDATE, INSERT, INTO, VALUES, DELETE, SET, AND, OR, NOT, AS, JOIN, ON,
 
         STAR, COMMA, SEMICOLON, DOT, LPAREN, RPAREN,
 
@@ -60,4 +60,3 @@ public class Token {
         return Objects.hash(type, value);
     }
 }
-

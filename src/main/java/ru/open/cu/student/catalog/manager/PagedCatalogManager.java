@@ -2,7 +2,9 @@ package ru.open.cu.student.catalog.manager;
 
 import ru.open.cu.student.catalog.model.TableDefinition;
 import ru.open.cu.student.catalog.model.ColumnDefinition;
+import ru.open.cu.student.catalog.model.IndexDefinition;
 import ru.open.cu.student.catalog.model.TypeDefinition;
+import ru.open.cu.student.index.IndexType;
 import ru.open.cu.student.memory.buffer.BufferPoolManager;
 import ru.open.cu.student.memory.model.BufferSlot;
 
@@ -14,27 +16,37 @@ public class PagedCatalogManager implements CatalogManager {
     private final Map<Integer, TableDefinition> tables = new HashMap<>();
     private final Map<Integer, List<ColumnDefinition>> columns = new HashMap<>();
     private final Map<Integer, TypeDefinition> types = new HashMap<>();
+    private final Map<String, IndexDefinition> indexesByName = new HashMap<>();
+    private final Map<String, List<IndexDefinition>> indexesByTable = new HashMap<>();
 
     private final String TABLE_FILE = "table_definitions.dat";
     private final String COLUMN_FILE = "column_definitions.dat";
     private final String TYPE_FILE = "types_definitions.dat";
+    private final String INDEX_FILE = "index_definitions.dat";
 
     private int nextOid = 1;
+    private int nextIndexOid = 1;
 
     public PagedCatalogManager(BufferPoolManager bufferPool) {
         this.bufferPool = bufferPool;
         loadCatalog();
+        seedTypesIfEmpty();
     }
 
     @Override
     public TableDefinition createTable(String name, List<ColumnDefinition> cols) {
         int oid = nextOid++;
-        TableDefinition table = new TableDefinition(oid, name, "TABLE", oid + ".dat", 0);
+        TableDefinition table = new TableDefinition(oid, name, "TABLE", name + ".tbl", 0);
         tables.put(oid, table);
-        columns.put(oid, cols);
+        List<ColumnDefinition> fixedCols = new ArrayList<>();
+        int colOid = 1;
+        for (ColumnDefinition col : cols) {
+            fixedCols.add(new ColumnDefinition(colOid++, oid, col.getTypeOid(), col.getName(), col.getPosition()));
+        }
+        columns.put(oid, fixedCols);
 
         writeObject(TABLE_FILE, table.toBytes());
-        for (ColumnDefinition col : cols) {
+        for (ColumnDefinition col : fixedCols) {
             writeObject(COLUMN_FILE, col.toBytes());
         }
 
@@ -55,6 +67,65 @@ public class PagedCatalogManager implements CatalogManager {
                 .filter(c -> c.getName().equals(columnName))
                 .findFirst()
                 .orElse(null);
+    }
+
+    @Override
+    public List<ColumnDefinition> getColumns(TableDefinition table) {
+        if (table == null) {
+            return List.of();
+        }
+        List<ColumnDefinition> cols = new ArrayList<>(getColumnsForTable(table.getOid()));
+        cols.sort(Comparator.comparingInt(ColumnDefinition::getPosition));
+        return cols;
+    }
+
+    @Override
+    public IndexDefinition createIndex(String indexName,
+                                       String tableName,
+                                       String columnName,
+                                       IndexType indexType,
+                                       String fileNode) {
+        if (indexesByName.containsKey(indexName)) {
+            throw new IllegalArgumentException("Index already exists: " + indexName);
+        }
+        TableDefinition table = getTable(tableName);
+        if (table == null) {
+            throw new IllegalArgumentException("Table not found: " + tableName);
+        }
+        if (getColumn(table, columnName) == null) {
+            throw new IllegalArgumentException("Column not found: " + columnName);
+        }
+        int oid = nextIndexOid++;
+        IndexDefinition index = new IndexDefinition(
+                oid,
+                indexName,
+                tableName,
+                columnName,
+                indexType,
+                fileNode
+        );
+        indexesByName.put(indexName, index);
+        indexesByTable.computeIfAbsent(tableName, k -> new ArrayList<>()).add(index);
+        writeObject(INDEX_FILE, index.toBytes());
+        return index;
+    }
+
+    @Override
+    public IndexDefinition getIndex(String indexName) {
+        return indexesByName.get(indexName);
+    }
+
+    @Override
+    public List<IndexDefinition> listIndexes() {
+        return new ArrayList<>(indexesByName.values());
+    }
+
+    @Override
+    public List<IndexDefinition> listIndexes(TableDefinition table) {
+        if (table == null) {
+            return List.of();
+        }
+        return new ArrayList<>(indexesByTable.getOrDefault(table.getName(), List.of()));
     }
 
     @Override
@@ -148,8 +219,29 @@ public class PagedCatalogManager implements CatalogManager {
             types.put(type.getOid(), type);
         });
 
+        readObjects(INDEX_FILE, bytes -> {
+            IndexDefinition index = IndexDefinition.fromBytes(bytes);
+            indexesByName.put(index.getIndexName(), index);
+            indexesByTable.computeIfAbsent(index.getTableName(), k -> new ArrayList<>()).add(index);
+        });
+
         int maxOid = tables.keySet().stream().mapToInt(i -> i).max().orElse(0);
         nextOid = Math.max(nextOid, maxOid + 1);
+
+        int maxIndexOid = indexesByName.values().stream().mapToInt(IndexDefinition::getOid).max().orElse(0);
+        nextIndexOid = Math.max(nextIndexOid, maxIndexOid + 1);
+    }
+
+    private void seedTypesIfEmpty() {
+        if (!types.isEmpty()) {
+            return;
+        }
+        TypeDefinition int64 = new TypeDefinition(1, "INT64");
+        TypeDefinition varchar = new TypeDefinition(2, "VARCHAR");
+        types.put(int64.getOid(), int64);
+        types.put(varchar.getOid(), varchar);
+        writeObject(TYPE_FILE, int64.toBytes());
+        writeObject(TYPE_FILE, varchar.toBytes());
     }
 
     private int basePageIdFor(String file) {
@@ -157,7 +249,8 @@ public class PagedCatalogManager implements CatalogManager {
             case TABLE_FILE -> 0;           // страницы каталога таблиц
             case COLUMN_FILE -> 100000;     // страницы каталога колонок
             case TYPE_FILE -> 200000;       // страницы каталога типов
-            default -> 300000;
+            case INDEX_FILE -> 300000;      // страницы каталога индексов
+            default -> 400000;
         };
     }
 

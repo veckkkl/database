@@ -1,10 +1,9 @@
 package ru.open.cu.student.semantic;
 
 import ru.open.cu.student.catalog.manager.CatalogManager;
-import ru.open.cu.student.catalog.manager.PagedCatalogManager;
-import ru.open.cu.student.catalog.manager.SimpleCatalogManager;
 import ru.open.cu.student.catalog.model.ColumnDefinition;
 import ru.open.cu.student.catalog.model.TableDefinition;
+import ru.open.cu.student.index.IndexType;
 import ru.open.cu.student.parser.nodes.*;
 
 import java.util.ArrayList;
@@ -14,20 +13,124 @@ public class DefaultSemanticAnalyzer implements SemanticAnalyzer {
 
     @Override
     public QueryTree analyze(AstNode ast, CatalogManager catalog) {
-        if (!(ast instanceof SelectStmt)) {
-            throw new SemanticException("Поддерживаются только операторы SELECT.");
+        if (ast instanceof SelectStmt selectStmt) {
+            List<QueryTree.QueryTable> fromTables = analyzeFromClause(selectStmt.getFromClause(), catalog);
+            List<QueryTree.QueryTarget> targets = analyzeTargetList(selectStmt.getTargetList(), fromTables, catalog);
+
+            SemanticExpr where = null;
+            if (selectStmt.getWhereClause() != null) {
+                where = analyzeExpression(selectStmt.getWhereClause(), fromTables, catalog);
+            }
+
+            return new QueryTree(fromTables, targets, where);
+        }
+        if (ast instanceof CreateTableStmt createStmt) {
+            return analyzeCreate(createStmt, catalog);
+        }
+        if (ast instanceof CreateIndexStmt createIndexStmt) {
+            return analyzeCreateIndex(createIndexStmt, catalog);
+        }
+        if (ast instanceof InsertStmt insertStmt) {
+            return analyzeInsert(insertStmt, catalog);
+        }
+        throw new SemanticException("Поддерживаются только операторы SELECT, CREATE, CREATE INDEX, INSERT.");
+    }
+
+    private QueryTree analyzeCreate(CreateTableStmt stmt, CatalogManager catalog) {
+        String tableName = stmt.getTableName();
+        boolean exists = catalog.listTables().stream()
+                .anyMatch(t -> t.getName().equalsIgnoreCase(tableName));
+        if (exists) {
+            throw new SemanticException("Table '" + tableName + "' already exists");
+        }
+        if (stmt.getColumns() == null || stmt.getColumns().isEmpty()) {
+            throw new SemanticException("CREATE TABLE requires at least one column");
         }
 
-        SelectStmt selectStmt = (SelectStmt) ast;
-        List<QueryTree.QueryTable> fromTables = analyzeFromClause(selectStmt.getFromClause(), catalog);
-        List<QueryTree.QueryTarget> targets = analyzeTargetList(selectStmt.getTargetList(), fromTables, catalog);
-
-        SemanticExpr where = null;
-        if (selectStmt.getWhereClause() != null) {
-            where = analyzeExpression(selectStmt.getWhereClause(), fromTables, catalog);
+        List<QueryTree.CreateColumn> createColumns = new ArrayList<>();
+        for (ColumnDef columnDef : stmt.getColumns()) {
+            String colName = columnDef.getName();
+            String normalizedType = normalizeTypeName(columnDef.getTypeName());
+            if (catalog.getTypeByName(normalizedType) == null) {
+                throw new SemanticException("Unknown type '" + columnDef.getTypeName() + "' for column '" + colName + "'");
+            }
+            boolean duplicate = createColumns.stream()
+                    .anyMatch(c -> c.getName().equalsIgnoreCase(colName));
+            if (duplicate) {
+                throw new SemanticException("Duplicate column '" + colName + "' in CREATE TABLE");
+            }
+            createColumns.add(new QueryTree.CreateColumn(colName, normalizedType));
         }
 
-        return new QueryTree(fromTables, targets, where);
+        return QueryTree.forCreate(tableName, createColumns);
+    }
+
+    private QueryTree analyzeInsert(InsertStmt stmt, CatalogManager catalog) {
+        TableDefinition table = resolveTable(stmt.getTableName(), catalog);
+        List<ColumnDefinition> tableColumns = resolveTableColumns(table, catalog);
+
+        List<String> insertColumns = stmt.getColumns();
+        List<Expr> values = stmt.getValues();
+        if (values == null || values.isEmpty()) {
+            throw new SemanticException("INSERT requires values");
+        }
+
+        List<ColumnDefinition> orderedColumns = new ArrayList<>(tableColumns);
+        List<SemanticExpr> orderedValues = new ArrayList<>();
+
+        if (insertColumns == null || insertColumns.isEmpty()) {
+            if (values.size() != tableColumns.size()) {
+                throw new SemanticException("INSERT values count does not match table columns");
+            }
+            for (int i = 0; i < tableColumns.size(); i++) {
+                orderedValues.add(analyzeInsertValue(values.get(i), tableColumns.get(i)));
+            }
+        } else {
+            if (insertColumns.size() != values.size()) {
+                throw new SemanticException("INSERT columns count does not match values count");
+            }
+            if (insertColumns.size() != tableColumns.size()) {
+                throw new SemanticException("INSERT must specify all columns for now");
+            }
+
+            java.util.Map<String, Expr> valueByColumn = new java.util.HashMap<>();
+            for (int i = 0; i < insertColumns.size(); i++) {
+                String colName = insertColumns.get(i);
+                if (valueByColumn.containsKey(colName.toLowerCase())) {
+                    throw new SemanticException("Duplicate column '" + colName + "' in INSERT");
+                }
+                valueByColumn.put(colName.toLowerCase(), values.get(i));
+            }
+
+            for (ColumnDefinition column : tableColumns) {
+                Expr valueExpr = valueByColumn.get(column.getName().toLowerCase());
+                if (valueExpr == null) {
+                    throw new SemanticException("Missing value for column '" + column.getName() + "'");
+                }
+                orderedValues.add(analyzeInsertValue(valueExpr, column));
+            }
+        }
+
+        return QueryTree.forInsert(table.getName(), orderedColumns, orderedValues);
+    }
+
+    private QueryTree analyzeCreateIndex(CreateIndexStmt stmt, CatalogManager catalog) {
+        String indexName = stmt.getIndexName();
+        String tableName = stmt.getTableName();
+        String columnName = stmt.getColumnName();
+        String typeName = stmt.getIndexType();
+
+        TableDefinition table = resolveTable(tableName, catalog);
+        ColumnDefinition column = catalog.getColumn(table, columnName);
+        if (column == null) {
+            throw new SemanticException("Column '" + columnName + "' does not exist in table '" + tableName + "'");
+        }
+        if (catalog.getIndex(indexName) != null) {
+            throw new SemanticException("Index '" + indexName + "' already exists");
+        }
+
+        IndexType indexType = normalizeIndexType(typeName);
+        return QueryTree.forCreateIndex(indexName, tableName, columnName, indexType);
     }
 
     private List<QueryTree.QueryTable> analyzeFromClause(List<RangeVar> fromClause, CatalogManager catalog) {
@@ -57,28 +160,16 @@ public class DefaultSemanticAnalyzer implements SemanticAnalyzer {
                 ColumnRef columnRef = (ColumnRef) expr;
 
                 if ("*".equals(columnRef.getColumnName())) {
-                    if (catalog instanceof PagedCatalogManager) {
-                        PagedCatalogManager paged = (PagedCatalogManager) catalog;
-                        for (QueryTree.QueryTable table : fromTables) {
-                            List<ru.open.cu.student.catalog.model.ColumnDefinition> cols =
-                                    paged.getColumnsForTable(table.getTableDefinition().getOid());
-                            String tableAlias = table.getAlias() != null ? table.getAlias() : table.getTableDefinition().getName();
-                            for (ru.open.cu.student.catalog.model.ColumnDefinition col : cols) {
-                                targets.add(new QueryTree.QueryTarget(col, tableAlias, null));
-                            }
+                    for (QueryTree.QueryTable table : fromTables) {
+                        List<ru.open.cu.student.catalog.model.ColumnDefinition> cols =
+                                catalog.getColumns(table.getTableDefinition());
+                        if (cols == null) {
+                            throw new SemanticException("SELECT * expansion requires a catalog that can list columns");
                         }
-                    } else if (catalog instanceof SimpleCatalogManager) {
-                        SimpleCatalogManager simple = (SimpleCatalogManager) catalog;
-                        for (QueryTree.QueryTable table : fromTables) {
-                            List<ru.open.cu.student.catalog.model.ColumnDefinition> cols =
-                                    simple.getColumnsForTable(table.getTableDefinition().getName());
-                            String tableAlias = table.getAlias() != null ? table.getAlias() : table.getTableDefinition().getName();
-                            for (ru.open.cu.student.catalog.model.ColumnDefinition col : cols) {
-                                targets.add(new QueryTree.QueryTarget(col, tableAlias, null));
-                            }
+                        String tableAlias = table.getAlias() != null ? table.getAlias() : table.getTableDefinition().getName();
+                        for (ru.open.cu.student.catalog.model.ColumnDefinition col : cols) {
+                            targets.add(new QueryTree.QueryTarget(col, tableAlias, null));
                         }
-                    } else {
-                        throw new SemanticException("SELECT * expansion requires a catalog that can list columns");
                     }
                 } else {
                     ColumnDefinition columnDef = resolveColumn(columnRef, fromTables, catalog);
@@ -147,6 +238,71 @@ public class DefaultSemanticAnalyzer implements SemanticAnalyzer {
                 throw new SemanticException("Column '" + columnName + "' is ambiguous (multiple tables in FROM clause)");
             }
         }
+    }
+
+    private TableDefinition resolveTable(String tableName, CatalogManager catalog) {
+        try {
+            TableDefinition table = catalog.getTable(tableName);
+            if (table == null) {
+                throw new SemanticException("Table '" + tableName + "' does not exist");
+            }
+            return table;
+        } catch (RuntimeException e) {
+            throw new SemanticException("Table '" + tableName + "' does not exist");
+        }
+    }
+
+    private List<ColumnDefinition> resolveTableColumns(TableDefinition table, CatalogManager catalog) {
+        List<ColumnDefinition> columns = catalog.getColumns(table);
+        if (columns == null) {
+            throw new SemanticException("Catalog does not support column listing");
+        }
+        return columns;
+    }
+
+    private SemanticExpr analyzeInsertValue(Expr expr, ColumnDefinition column) {
+        if (!(expr instanceof AConst)) {
+            throw new SemanticException("INSERT supports only literal values");
+        }
+        AConst constant = (AConst) expr;
+        Object value = constant.getValue();
+
+        if (column.getTypeOid() == 1) {
+            if (!(value instanceof Long)) {
+                throw new SemanticException("Column '" + column.getName() + "' expects INT64");
+            }
+        } else if (column.getTypeOid() == 2) {
+            if (!(value instanceof String)) {
+                throw new SemanticException("Column '" + column.getName() + "' expects VARCHAR");
+            }
+        }
+        return new SemanticConst(value);
+    }
+
+    private String normalizeTypeName(String rawType) {
+        if (rawType == null) {
+            return null;
+        }
+        String upper = rawType.toUpperCase(java.util.Locale.ROOT);
+        return switch (upper) {
+            case "INT", "INTEGER", "INT64", "BIGINT" -> "INT64";
+            case "TEXT", "VARCHAR", "STRING" -> "VARCHAR";
+            default -> upper;
+        };
+    }
+
+    private IndexType normalizeIndexType(String rawType) {
+        if (rawType == null || rawType.isBlank()) {
+            return IndexType.BTREE;
+        }
+        String upper = rawType.toUpperCase(java.util.Locale.ROOT);
+        if ("HASH".equals(upper)) {
+            return IndexType.HASH;
+        }
+        if ("BTREE".equals(upper) || "BPTREE".equals(upper) || "BPLUS".equals(upper)) {
+            return IndexType.BTREE;
+        }
+        throw new SemanticException("Unknown index type: " + rawType);
     }
 
     private String findTableAliasForColumn(ColumnRef columnRef, List<QueryTree.QueryTable> fromTables) {
